@@ -1,0 +1,21 @@
+{
+  "Author": "kuchris",
+  "Name": "XIVoteck",
+  "InternalName": "XIVoteck",
+  "AssemblyVersion": "0.1.0.0",
+  "Description": "When someone starts a vote to abandon, shows the starter's name in a small window next to the vote dialog and as a clickable name in chat. Developer mode adds probe reports for decoding other vote types.",
+  "ApplicableVersion": "any",
+  "RepoUrl": "",
+  "Tags": [
+    "vote",
+    "party",
+    "duty"
+  ],
+  "DalamudApiLevel": 15,
+  "LoadRequiredState": 0,
+  "LoadSync": false,
+  "CanUnloadAsync": false,
+  "LoadPriority": 0,
+  "Punchline": "Shows who started a party vote (vote abandon).",
+  "AcceptsFeedback": false
+}

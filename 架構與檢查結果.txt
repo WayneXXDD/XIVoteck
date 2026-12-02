@@ -1,0 +1,98 @@
+XIVoteck 反編譯與架構檢查
+整理時間：2026-12-02（Asia/Taipei）
+
+一、來源與還原範圍
+輸入：E:\Downloads\latest\XIVoteck.dll（69,120 bytes）
+SHA256：0064BFA340E80602A99B1B460E6E2789F5112514E8EBD8D96A1698765D78EDAA
+版本：0.1.0.0；Dalamud API 15；net10.0-windows7.0；x64。
+工具：ILSpyCmd / ICSharpCode.Decompiler 11.2.0.10050。
+已還原 9 個頂層類別／record、組件資訊、C# 專案與 IL。
+主要名稱保留，未見妨礙閱讀的混淆。這是從編譯產物重建的程式碼，不是原始 Git checkout：註解、原始排版與部分區域變數名無法保證還原。
+組件內嵌 RepositoryUrl：https://github.com/kuchris/XIVoteck.git
+組件內嵌 informational version 尾碼：c34a3229d0fdafd7041c057e6bd6b99b006533b9。
+以上是 DLL 中的中繼資料，尚未核對該遠端專案或提交。
+
+二、完整主要架構
+Plugin：Dalamud 服務注入、初始化 hook、命令、事件訂閱、解碼與名字解析、報告排程與卸載。
+PacketRecorder：接收／傳送 hook、DirectorUpdate 參數提取、選用的封包歷史與 Snapshot。
+StarterWindow：在遊戲 VoteKickReply 視窗旁顯示發起者，可拖曳並儲存偏移。
+Configuration：聊天／小視窗開關、開發模式、視窗偏移及設定版本遷移。
+ConfigWindow：設定 UI 與報告操作。
+PendingReport：同次診斷的觸發原因、隊伍、Addon 值與 Agent 快照。
+ReportBuilder：組合文字報告，搜尋隊員 ID／名字在封包與 Agent 快照中的命中，列出 opcode 統計與原始 bytes。
+PartyEntry：名字、世界、ContentId、EntityId、是否本機玩家。
+VoteInfo：顯示所用的票種、名字、世界與時間。
+
+三、真正的點名路徑（已從程式確認）
+PacketDispatcher.OnReceivePacket
+  -> PacketRecorder.OnReceiveDetour（在原處理函式之前擷取）
+  -> Record("down", opcode, targetId, packet)
+  -> packet+0x10 的 UInt16 == 109（0x006D）
+  -> 從 packet+0x14 起讀取 6 個 UInt32，稱為 a[0..5]
+  -> (a[1] & 0xFFFFFF00) == 0x40000000 時送出 DirectorUpdate
+  -> Plugin.OnDirectorUpdate，排到 framework thread
+  -> a[1] == 0x40000008 時，以 ResolveMember(a[3]) 解析角色
+  -> 先用 IPartyList.EntityId 對照；找不到再搜尋 ObjectTable
+  -> 本機 Echo 聊天列輸出 "Vote by ..."；保存 StarterWindow.Last。
+
+接收指標以本插件自己的解讀為準，前 0x10 bytes 是 IPC header：
+packet+0x02：UInt16 網路 opcode；有記錄，但不是這段辨識的過濾條件。
+packet+0x10：UInt16，必須等於 109。
+packet+0x14：UInt32 a[0]，記錄名稱 director。
+packet+0x18：UInt32 a[1]，記錄名稱 cmd；點名條件 0x40000008。
+packet+0x1C：UInt32 a[2]，記錄名稱 p3。
+packet+0x20：UInt32 a[3]，記錄名稱 p4；插件當作發起者 EntityId。
+packet+0x24：UInt32 a[4]，記錄名稱 p5。
+packet+0x28：UInt32 a[5]，記錄名稱 p6。
+換成扣除 IPC header 的 payload offset，角色候選位於 payload+0x10。
+這些數字是此 DLL 的實際實作，不是對當前遊戲協定的獨立驗證。
+0x40000008 是 DirectorUpdate 參數中的子命令，不是網路 opcode。
+它沒有硬編碼某個特定隊員的 EntityId 或名字；使用收到的 a[3] 動態查表。
+CmdVoteAbandonResult = 0x40000009 有宣告，但未見用它處理結果／清除顯示。
+
+四、UI 與使用方式（按程式還原）
+/voteprobe 或 /voteprobe config：切換設定視窗。
+/voteprobe window：開關發起者小視窗。
+/voteprobe nudge <x> [y]：設定相對投票視窗右上角的偏移。
+預設 ShowStarterWindow=true、ShowInChat=true、DeveloperMode=false。
+一般模式仍接收封包並解析上述事件，不用按開始。
+小視窗要求 VoteKickReply 存在且可見，而且 Last.Time 與 PostSetup 所記錄 DialogOpenedAt 相差小於 5 秒。
+聊天輸出走 Chat.Print(XivChatType.Echo)，不是向隊伍發話。
+
+五、開發模式與資料流
+DeveloperMode=true 時保存最近 120 秒或最多 30,000 筆封包；每筆嘗試讀 1024 bytes。
+一般模式每筆嘗試讀 48 bytes，不保存封包歷史，但仍解析 DirectorUpdate。
+開發模式同時監聽 Addon PostSetup/PostRefresh、遊戲 log、聊天訊息。
+依 Vote/Retire 名稱與多語關鍵字自動 Trigger，可用 /voteprobe report 手動備援。
+同次 pending 合併原因；觸發 3 秒後 Finish，取前 60 秒至當下的快照，寫入 config 目錄的 reports/vote-時間.txt。
+非強制新報告有 30 秒冷卻。
+/voteprobe open 開啟 reports 資料夾；這兩個報告命令需開發模式。
+
+六、可直接採用的結論與實作限制
+可以接續朋友這個架構，已有明確的接收入口、子命令與角色欄位候選，不必再從零猜架構。
+但 DLL 沒有附實測樣本，不能只因程式把 a[3] 稱為發起者，就判定官方伺服器上的語意已獨立證實。
+本次未載入插件或執行遊戲投票。
+
+與後續維護直接相關的問題：
+1. ReadSafe 的可讀性不代表真實封包邊界；48/1024 bytes 是固定讀取量，沒有依單筆 IPC 的真實長度裁切。報告尾端可能包含封包外資料。
+2. DumpVoteAgents 從 Agent 指標讀 1024 bytes，未以衍生物件大小界定；命中不能直接視為該 Agent 的欄位。
+3. ResolveMember 備援可能回傳非玩家遊戲物件名；沒有嚴格限定唯一隊員。
+4. 沒有依遊戲版本拒絕舊解碼。manifest 的 ApplicableVersion 是 any。
+5. OnDirectorUpdate 沒有相同投票去重；重複事件可能重複 Echo。
+6. 視窗重用但沒收到新的 PostSetup 時，DialogOpenedAt 的 5 秒判定可能讓小視窗不出現。不能僅從名稱 VoteKickReply 推定票種。
+7. 開發模式報告在 3 秒後產生，不是保存到投票結束後 10 秒；卸載時不會替 pending 做 Finish，也沒有檔案總量上限。
+8. 沒有在報告記錄完整遊戲／依賴版本、單調時間或丟資料統計。
+本次保留朋友的邏輯，沒有私自修改辨識規則或把原始 DLL 換成重建版本。
+
+七、建置檢查
+已用本機 .NET SDK 10.0.101 與 Dalamud 15.0.4.2 依賴重建成功：0 errors，6 warnings（CS8632 nullable 註釋內容）。
+Dalamud version.json 的 SupportedGameVer：2026.11.25.0000.0000；這不是本次已實測遊戲版本。
+專案僅調整 HintPath 為 DalamudPath 屬性與 Private=false，沒有改 C# 業務邏輯。
+build.log 保留實際輸出；XIVoteck.il 保留原始 DLL 的 IL 反組譯。
+可重新編譯不代表與原 DLL 位元相同，也不代表遊戲內辨識正確。
+
+八、待上傳 GitHub 的內容
+原始 DLL 與原始 manifest、還原的 C# 專案、圖示、這份架構說明，以及原始 DLL 的安裝 zip。
+原作者名稱依 manifest 保留 kuchris。輸入沒有授權條款檔，不另行捏造 MIT/BSD 等授權。
+使用者指定的新庫：https://github.com/WayneXXDD/XIVoteck
+預定下載入口：https://github.com/WayneXXDD/XIVoteck/releases/latest
