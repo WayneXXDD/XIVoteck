@@ -55,6 +55,12 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 	private readonly StarterWindow starterWindow;
 
 	private readonly ConfigWindow configWindow;
+	private readonly VoteHistory history = new();
+	private volatile int session;
+	private volatile bool disposed;
+
+	[PluginService]
+	internal static IClientState ClientState { get; private set; }
 
 	private const uint CmdVoteAbandonStart = 1073741832u;
 
@@ -95,7 +101,6 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 	public unsafe Plugin()
 	{
 		recorder = new PacketRecorder(Interop, Log);
-		recorder.DirectorUpdate += OnDirectorUpdate;
 		recorder.KeepHistory = config.DeveloperMode;
 		AddonLifecycle.RegisterListener(AddonEvent.PostSetup, OnAddon);
 		AddonLifecycle.RegisterListener(AddonEvent.PostRefresh, OnAddon);
@@ -117,10 +122,12 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 			PluginInterface.SavePluginConfig(config);
 		}
 		starterWindow = new StarterWindow(GameGui, config, SaveConfig);
-		configWindow = new ConfigWindow(config, SaveConfig, SetStarterEnabled, SetDeveloperMode, OpenReportFolder, () =>
+		configWindow = new ConfigWindow(history, config, SaveConfig, SetStarterEnabled, SetDeveloperMode, OpenReportFolder, () =>
 		{
 			Trigger("manual (settings)", null, force: true);
 		});
+		ClientState.Logout += OnLogout;
+		recorder.DirectorUpdate += OnDirectorUpdate;
 		windows.AddWindow(starterWindow);
 		windows.AddWindow(configWindow);
 		PluginInterface.UiBuilder.Draw += windows.Draw;
@@ -128,7 +135,7 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 		PluginInterface.UiBuilder.OpenMainUi += ToggleConfigWindow;
 		Commands.AddHandler("/voteprobe", new CommandInfo(OnCommand)
 		{
-			HelpMessage = "Open settings. '/voteprobe window' toggles the vote starter window. '/voteprobe nudge <x> [y]' sets its offset from the vote dialog (or drag it during a vote). Developer mode only: '/voteprobe report' saves a probe report now, '/voteprobe open' opens the report folder."
+			HelpMessage = "開啟設定。/voteprobe history 查看投票紀錄，window 切換發起者視窗，nudge <x> [y] 調整位置。開發者模式下可用 report 儲存報告，open 開啟資料夾。"
 		});
 	}
 
@@ -176,7 +183,7 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 	private void ToggleStarterWindow()
 	{
 		SetStarterEnabled(!config.ShowStarterWindow);
-		Echo(config.ShowStarterWindow ? "[XIVoteck] Vote starter window enabled (shows while the vote dialog is open)." : "[XIVoteck] Vote starter window disabled.");
+		Echo(config.ShowStarterWindow ? "[XIVoteck] 已啟用發起者視窗，投票期間顯示。" : "[XIVoteck] 已關閉發起者視窗。");
 	}
 
 	private static void OpenReportFolder()
@@ -188,8 +195,19 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 		});
 	}
 
+	private void OnLogout(int type, int code)
+	{
+		session++;
+		history.Clear();
+		starterWindow.Last = null;
+		starterWindow.DialogOpenedAt = DateTime.MinValue;
+	}
+
 	public void Dispose()
 	{
+		disposed = true;
+		ClientState.Logout -= OnLogout;
+		history.Clear();
 		Commands.RemoveHandler("/voteprobe");
 		PluginInterface.UiBuilder.Draw -= windows.Draw;
 		PluginInterface.UiBuilder.OpenConfigUi -= ToggleConfigWindow;
@@ -205,20 +223,25 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 
 	private void OnDirectorUpdate(uint[] a)
 	{
+		int currentSession = session;
 		string text = $"director=0x{a[0]:X8} cmd=0x{a[1]:X8} p3=0x{a[2]:X8} p4=0x{a[3]:X8} p5=0x{a[4]:X8} p6=0x{a[5]:X8}";
 		Log.Debug("DirectorUpdate " + text);
 		Framework.RunOnFrameworkThread(() =>
 		{
+			if (disposed || currentSession != session) return;
 			List<string> list = (from m in a.Skip(2).Select(ResolveMember)
 				where m.HasValue
 				select m.Value.Name).ToList();
 			AddEvent("director", (list.Count == 0) ? text : (text + " members=[" + string.Join(", ", list) + "]"));
-			if (a[1] == 1073741832)
+			if (a[1] == CmdVoteAbandonStart && ClientState.IsLoggedIn)
 			{
 				(string, string, uint)? tuple = ResolveMember(a[3]);
 				if (tuple.HasValue)
 				{
 					(string, string, uint) valueOrDefault = tuple.GetValueOrDefault();
+					var vote = new VoteInfo("放棄任務", valueOrDefault.Item1, valueOrDefault.Item2, DateTime.Now);
+					history.Record(vote);
+					starterWindow.Last = vote;
 					if (config.ShowInChat)
 					{
 						Chat.Print(new XivChatEntry
@@ -227,7 +250,6 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 							Message = BuildStarterLine(valueOrDefault.Item1, valueOrDefault.Item2, valueOrDefault.Item3)
 						});
 					}
-					starterWindow.Last = new VoteInfo("Vote to abandon", valueOrDefault.Item1, valueOrDefault.Item2, DateTime.Now);
 				}
 			}
 		});
@@ -235,7 +257,7 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 
 	private static SeString BuildStarterLine(string name, string? world, uint worldId)
 	{
-		SeStringBuilder seStringBuilder = new SeStringBuilder().AddText("Vote by ").AddUiForeground(500);
+		SeStringBuilder seStringBuilder = new SeStringBuilder().AddText("放棄任務投票發起者  ").AddUiForeground(500);
 		if (worldId != 0)
 		{
 			seStringBuilder.Add(new PlayerPayload(name, worldId));
@@ -339,7 +361,7 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 				Trigger($"log message {msg.LogMessageId}", null);
 				if (sourceEntity != null)
 				{
-					Echo($"[XIVoteck] Vote log message #{msg.LogMessageId} has SourceEntity: {sourceEntity.Name.ExtractText()} (unverified)");
+					Echo($"[XIVoteck] 事件 #{msg.LogMessageId} 的來源為 {sourceEntity.Name.ExtractText()} (尚未確認)");
 				}
 			}
 		}
@@ -384,7 +406,7 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 				}
 				PluginInterface.SavePluginConfig(config);
 			}
-			Echo($"[XIVoteck] Dock offset = X {config.DockOffsetX}px, Y {config.DockOffsetY}px (from the dialog's top-right; X−: left, Y+: down). Usage: /voteprobe nudge -2 0, or just drag the window during a vote.");
+			Echo($"[XIVoteck] 視窗偏移 X {config.DockOffsetX}px, Y {config.DockOffsetY}px。X 負值向左，Y 正值向下。可用 /voteprobe nudge -2 0 或直接拖曳視窗。");
 		}
 		else if (args.Trim().Equals("window", StringComparison.OrdinalIgnoreCase))
 		{
@@ -396,7 +418,7 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 			bool flag = ((text == "open" || text == "report") ? true : false);
 			if (flag && !config.DeveloperMode)
 			{
-				Echo("[XIVoteck] Probe reports need Developer mode. Turn it on in /voteprobe config.");
+				Echo("[XIVoteck] 請先用 /voteprobe config 開啟開發者模式。");
 				return;
 			}
 			if (text == "open")
@@ -409,7 +431,11 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 				Trigger("manual /voteprobe report", null, force: true);
 				return;
 			}
-			args.Trim().Equals("config", StringComparison.OrdinalIgnoreCase);
+			if (text == "history")
+			{
+				configWindow.OpenHistory();
+				return;
+			}
 			ToggleConfigWindow();
 		}
 	}
@@ -435,7 +461,7 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 			}
 			pending.Party = SnapshotParty();
 			pending.AgentsAtTrigger = DumpVoteAgents();
-			Echo("[XIVoteck] Vote detected, saving report in 3s...");
+			Echo("[XIVoteck] 已偵測到事件，將於 3 秒後儲存報告。");
 			Framework.RunOnTick((Action)Finish, TimeSpan.FromSeconds(3L), 0, default(CancellationToken));
 		}
 	}
@@ -462,13 +488,13 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 			Directory.CreateDirectory(ReportDir);
 			string text = Path.Combine(ReportDir, $"vote-{p.Time:yyyyMMdd-HHmmss}.txt");
 			File.WriteAllText(text, contents);
-			Echo("[XIVoteck] Report saved: " + text);
-			Echo($"[XIVoteck] Scan: {value} party ID/name hits in packets within 5s of the trigger. /voteprobe open opens the folder.");
+			Echo("[XIVoteck] 報告已儲存至 " + text);
+			Echo($"[XIVoteck] 事件前後 5 秒內找到 {value} 筆符合隊員 ID 或姓名的資料。用 /voteprobe open 開啟資料夾。");
 		}
 		catch (Exception ex)
 		{
 			Log.Error(ex, "report failed");
-			Chat.PrintError("[XIVoteck] Failed to save report: " + ex.Message);
+			Chat.PrintError("[XIVoteck] 無法儲存報告，原因為 " + ex.Message);
 		}
 	}
 
