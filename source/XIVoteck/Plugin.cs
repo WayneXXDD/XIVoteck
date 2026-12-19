@@ -38,7 +38,8 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 
 	private static readonly string[] AddonNameHints = new string[2] { "Vote", "Retire" };
 
-	private readonly PacketRecorder recorder;
+	private PacketRecorder? recorder;
+	private bool ownsCommand;
 
 	private readonly Queue<GameEvent> events = new Queue<GameEvent>();
 
@@ -48,9 +49,9 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 
 	private DateTime lastReportTime = DateTime.MinValue;
 
-	private readonly WindowSystem windows = new WindowSystem("XIVoteck");
+	private readonly WindowSystem windows = new WindowSystem("WayneXIVoteck");
 
-	private readonly Configuration config = (PluginInterface.GetPluginConfig() as Configuration) ?? new Configuration();
+	private readonly Configuration config;
 
 	private readonly StarterWindow starterWindow;
 
@@ -100,12 +101,9 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 
 	public unsafe Plugin()
 	{
-		recorder = new PacketRecorder(Interop, Log);
-		recorder.KeepHistory = config.DeveloperMode;
-		AddonLifecycle.RegisterListener(AddonEvent.PostSetup, OnAddon);
-		AddonLifecycle.RegisterListener(AddonEvent.PostRefresh, OnAddon);
-		Chat.LogMessage += OnLogMessage;
-		Chat.ChatMessage += OnChatMessage;
+		config = SettingsImport.Load(PluginInterface.GetPluginConfig() as Configuration,
+			PluginInterface.ConfigFile.FullName, c => PluginInterface.SavePluginConfig(c),
+			ex => Log.Warning(ex, "無法讀取或儲存 XIVoteck 設定，保留原始檔案。"));
 		if (config.Version < 2)
 		{
 			Configuration configuration = new Configuration();
@@ -127,16 +125,61 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 			Trigger("manual (settings)", null, force: true);
 		});
 		ClientState.Logout += OnLogout;
-		recorder.DirectorUpdate += OnDirectorUpdate;
 		windows.AddWindow(starterWindow);
 		windows.AddWindow(configWindow);
 		PluginInterface.UiBuilder.Draw += windows.Draw;
 		PluginInterface.UiBuilder.OpenConfigUi += ToggleConfigWindow;
 		PluginInterface.UiBuilder.OpenMainUi += ToggleConfigWindow;
-		Commands.AddHandler("/voteprobe", new CommandInfo(OnCommand)
+		PluginInterface.ActivePluginsChanged += OnPluginsChanged;
+		RefreshAvailability();
+	}
+
+	private void OnPluginsChanged(IActivePluginsChangedEventArgs args)
+	{
+		if (args.AffectedInternalNames.Contains("XIVoteck"))
+			Framework.RunOnTick(RefreshAvailability);
+	}
+
+	private void RefreshAvailability()
+	{
+		if (disposed) return;
+		if (PluginInterface.InstalledPlugins.Any(p => p.InternalName == "XIVoteck" && p.IsLoaded))
+		{
+			StopListening();
+			configWindow.Paused = true;
+			return;
+		}
+		if (recorder != null) return;
+		configWindow.Paused = false;
+		recorder = new PacketRecorder(Interop, Log);
+		recorder.KeepHistory = config.DeveloperMode;
+		AddonLifecycle.RegisterListener(AddonEvent.PostSetup, OnAddon);
+		AddonLifecycle.RegisterListener(AddonEvent.PostRefresh, OnAddon);
+		Chat.LogMessage += OnLogMessage;
+		Chat.ChatMessage += OnChatMessage;
+		recorder.DirectorUpdate += OnDirectorUpdate;
+		ownsCommand = Commands.AddHandler(Command, new CommandInfo(OnCommand)
 		{
 			HelpMessage = "開啟設定。/voteprobe history 查看投票紀錄，window 切換發起者視窗，nudge <x> [y] 調整位置。開發者模式下可用 report 儲存報告，open 開啟資料夾。"
 		});
+		if (!ownsCommand) Log.Warning("指令 /voteprobe 已被其他插件使用。");
+	}
+
+	private void StopListening()
+	{
+		if (recorder == null) return;
+		session++;
+		starterWindow.Last = null;
+		pending = null;
+		if (ownsCommand) Commands.RemoveHandler(Command);
+		ownsCommand = false;
+		Chat.ChatMessage -= OnChatMessage;
+		Chat.LogMessage -= OnLogMessage;
+		AddonLifecycle.UnregisterListener(AddonEvent.PostSetup, OnAddon);
+		AddonLifecycle.UnregisterListener(AddonEvent.PostRefresh, OnAddon);
+		recorder.DirectorUpdate -= OnDirectorUpdate;
+		recorder.Dispose();
+		recorder = null;
 	}
 
 	private void SaveConfig()
@@ -168,7 +211,7 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 	private void SetDeveloperMode(bool enabled)
 	{
 		config.DeveloperMode = enabled;
-		recorder.KeepHistory = enabled;
+		if (recorder != null) recorder.KeepHistory = enabled;
 		if (!enabled)
 		{
 			lock (eventGate)
@@ -208,17 +251,12 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 		disposed = true;
 		ClientState.Logout -= OnLogout;
 		history.Clear();
-		Commands.RemoveHandler("/voteprobe");
+		PluginInterface.ActivePluginsChanged -= OnPluginsChanged;
+		StopListening();
 		PluginInterface.UiBuilder.Draw -= windows.Draw;
 		PluginInterface.UiBuilder.OpenConfigUi -= ToggleConfigWindow;
 		PluginInterface.UiBuilder.OpenMainUi -= ToggleConfigWindow;
 		windows.RemoveAllWindows();
-		Chat.ChatMessage -= OnChatMessage;
-		Chat.LogMessage -= OnLogMessage;
-		AddonLifecycle.UnregisterListener(AddonEvent.PostSetup, OnAddon);
-		AddonLifecycle.UnregisterListener(AddonEvent.PostRefresh, OnAddon);
-		recorder.DirectorUpdate -= OnDirectorUpdate;
-		recorder.Dispose();
 	}
 
 	private void OnDirectorUpdate(uint[] a)
@@ -228,7 +266,7 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 		Log.Debug("DirectorUpdate " + text);
 		Framework.RunOnFrameworkThread(() =>
 		{
-			if (disposed || currentSession != session) return;
+			if (disposed || recorder == null || currentSession != session) return;
 			List<string> list = (from m in a.Skip(2).Select(ResolveMember)
 				where m.HasValue
 				select m.Value.Name).ToList();
@@ -470,7 +508,7 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 	{
 		PendingReport p = pending;
 		pending = null;
-		if (p == null)
+		if (p == null || recorder == null || disposed)
 		{
 			return;
 		}

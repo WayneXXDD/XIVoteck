@@ -21,9 +21,10 @@ public sealed class ConfigWindow : Window
 
 	private readonly VoteHistory history;
 	private bool selectHistory;
+	internal bool Paused { get; set; }
 
 	internal ConfigWindow(VoteHistory history, Configuration config, Action save, Action<bool> setStarterEnabled, Action<bool> setDeveloperMode, Action openReportFolder, Action saveReportNow)
-		: base("XIVoteck 設定###XIVoteckConfig", ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.AlwaysAutoResize)
+		: base("XIVoteck 設定###WayneXIVoteckConfig", ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.AlwaysAutoResize)
 	{
 		this.history = history;
 		this.config = config;
@@ -46,6 +47,12 @@ public sealed class ConfigWindow : Window
 
 	public override void Draw()
 	{
+		if (Paused)
+		{
+			ImGui.TextUnformatted("舊版 XIVoteck 正在執行，獨立版已暫停。");
+			ImGui.TextUnformatted("停用舊版後，獨立版會自動恢復。");
+			return;
+		}
 		if (!ImGui.BeginTabBar("##VoteTabs")) return;
 		if (ImGui.BeginTabItem("一般設定"))
 		{
