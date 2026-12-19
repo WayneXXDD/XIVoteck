@@ -33,7 +33,7 @@ public sealed class StarterWindow : Window
 	public DateTime DialogOpenedAt { get; set; } = DateTime.MinValue;
 
 	public StarterWindow(IGameGui gameGui, Configuration config, Action saveConfig)
-		: base("投票發起者###XIVoteckStarter", ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoFocusOnAppearing)
+		: base("投票發起者###WayneXIVoteckStarter", ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoFocusOnAppearing)
 	{
 		this.gameGui = gameGui;
 		this.config = config;
