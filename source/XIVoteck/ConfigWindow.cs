@@ -19,9 +19,13 @@ public sealed class ConfigWindow : Window
 
 	private readonly Action saveReportNow;
 
-	public ConfigWindow(Configuration config, Action save, Action<bool> setStarterEnabled, Action<bool> setDeveloperMode, Action openReportFolder, Action saveReportNow)
-		: base("XIVoteck Settings###XIVoteckConfig", ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.AlwaysAutoResize)
+	private readonly VoteHistory history;
+	private bool selectHistory;
+
+	internal ConfigWindow(VoteHistory history, Configuration config, Action save, Action<bool> setStarterEnabled, Action<bool> setDeveloperMode, Action openReportFolder, Action saveReportNow)
+		: base("XIVoteck 設定###XIVoteckConfig", ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.AlwaysAutoResize)
 	{
+		this.history = history;
 		this.config = config;
 		this.save = save;
 		this.setStarterEnabled = setStarterEnabled;
@@ -30,74 +34,110 @@ public sealed class ConfigWindow : Window
 		this.saveReportNow = saveReportNow;
 		SizeConstraints = new WindowSizeConstraints
 		{
-			MinimumSize = new Vector2(320f, 0f)
+			MinimumSize = new Vector2(450f, 0f)
 		};
+	}
+
+	internal void OpenHistory()
+	{
+		selectHistory = true;
+		IsOpen = true;
 	}
 
 	public override void Draw()
 	{
-		ImGui.TextUnformatted("Vote starter");
-		ImGui.Separator();
-		bool v = config.ShowStarterWindow;
-		if (ImGui.Checkbox("Show next to the vote dialog", ref v))
+		if (!ImGui.BeginTabBar("##VoteTabs")) return;
+		if (ImGui.BeginTabItem("一般設定"))
 		{
-			setStarterEnabled(v);
+			DrawSettings();
+			ImGui.EndTabItem();
 		}
-		ImGui.TextDisabled("Appears only while the Vote Abandon dialog is open.");
-		bool v2 = config.ShowInChat;
-		if (ImGui.Checkbox("Also show in chat", ref v2))
+		if (ImGui.BeginTabItem("投票紀錄", selectHistory ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
 		{
-			config.ShowInChat = v2;
-			save();
+			selectHistory = false;
+			DrawHistory();
+			ImGui.EndTabItem();
 		}
-		ImGui.TextDisabled("Prints \"[XIVoteck] ...: <name> @ <world>\" when a vote starts.");
-		ImGui.Spacing();
-		ImGui.TextUnformatted("Position (from the dialog's top-right corner)");
-		ImGui.SetNextItemWidth(120f);
-		int data = config.DockOffsetX;
-		if (ImGui.InputInt("X (− = left)", ref data))
+		ImGui.EndTabBar();
+	}
+
+	private void DrawHistory()
+	{
+		ImGui.TextDisabled("最近 10 次放棄任務投票 / 登出清除");
+		ImGui.TextUnformatted($"共 {history.Entries.Count} 次投票，{history.UniqueCount} 位發起者");
+		if (history.Entries.Count == 0)
 		{
-			config.DockOffsetX = data;
-			save();
-		}
-		ImGui.SetNextItemWidth(120f);
-		int data2 = config.DockOffsetY;
-		if (ImGui.InputInt("Y (+ = down)", ref data2))
-		{
-			config.DockOffsetY = data2;
-			save();
-		}
-		if (ImGui.Button("Reset position"))
-		{
-			Configuration configuration = new Configuration();
-			config.DockOffsetX = configuration.DockOffsetX;
-			config.DockOffsetY = configuration.DockOffsetY;
-			config.LegacyBottomOffsetY = null;
-			save();
-		}
-		ImGui.TextDisabled("Tip: you can also drag the window during a vote.");
-		ImGui.Spacing();
-		ImGui.TextUnformatted("Developer");
-		ImGui.Separator();
-		bool v3 = config.DeveloperMode;
-		if (ImGui.Checkbox("Developer mode (probe reports)", ref v3))
-		{
-			setDeveloperMode(v3);
-		}
-		if (!v3)
-		{
-			ImGui.TextDisabled("Turn on to record vote reports, e.g. to decode vote kick.");
+			ImGui.Separator();
+			ImGui.TextDisabled("本次登入尚無投票紀錄。");
 			return;
 		}
-		ImGui.TextDisabled("Records recent packets and saves a report when a vote starts.");
-		if (ImGui.Button("Save report now"))
+		float width = ImGui.GetFontSize() * 30;
+		if (!ImGui.BeginTable("##VoteRecords", 3, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH, new Vector2(width, 0))) return;
+		ImGui.TableSetupColumn("時間", ImGuiTableColumnFlags.WidthFixed, ImGui.CalcTextSize("00:00:00  ").X);
+		ImGui.TableSetupColumn("發起者", ImGuiTableColumnFlags.WidthStretch, 2f);
+		ImGui.TableSetupColumn("伺服器", ImGuiTableColumnFlags.WidthStretch, 1f);
+		ImGui.TableHeadersRow();
+		foreach (var vote in history.Entries)
 		{
-			saveReportNow();
+			ImGui.TableNextRow();
+			ImGui.TableNextColumn();
+			ImGui.TextUnformatted(vote.Time.ToString("HH:mm:ss"));
+			ImGui.TableNextColumn();
+			ImGui.TextUnformatted(vote.Name);
+			ImGui.TableNextColumn();
+			ImGui.TextUnformatted(string.IsNullOrEmpty(vote.World) ? "-" : vote.World);
 		}
+		ImGui.EndTable();
+	}
+
+	private void DrawSettings()
+	{
+		bool show = config.ShowStarterWindow;
+		if (ImGui.Checkbox("在投票視窗旁顯示發起者", ref show)) setStarterEnabled(show);
+		if (show)
+		{
+			ImGui.Indent();
+			ImGui.TextDisabled("以投票視窗右上角為基準，投票時也可直接拖曳。");
+			ImGui.SetNextItemWidth(140f);
+			int x = config.DockOffsetX;
+			if (ImGui.InputInt("X 偏移 (負值向左)", ref x))
+			{
+				config.DockOffsetX = x;
+				save();
+			}
+			ImGui.SetNextItemWidth(140f);
+			int y = config.DockOffsetY;
+			if (ImGui.InputInt("Y 偏移 (正值向下)", ref y))
+			{
+				config.DockOffsetY = y;
+				save();
+			}
+			if (ImGui.Button("重設位置"))
+			{
+				var defaults = new Configuration();
+				config.DockOffsetX = defaults.DockOffsetX;
+				config.DockOffsetY = defaults.DockOffsetY;
+				config.LegacyBottomOffsetY = null;
+				save();
+			}
+			ImGui.Unindent();
+		}
+		bool chat = config.ShowInChat;
+		if (ImGui.Checkbox("在聊天欄顯示發起者", ref chat))
+		{
+			config.ShowInChat = chat;
+			save();
+		}
+		ImGui.TextDisabled("即使關閉以上提示，仍會保留最近 10 次投票紀錄。");
+		ImGui.Separator();
+		bool dev = config.DeveloperMode;
+		if (ImGui.Checkbox("開發者模式", ref dev)) setDeveloperMode(dev);
+		if (!dev) return;
+		ImGui.Indent();
+		ImGui.TextDisabled("記錄近期封包並另存報告。登出不會刪除報告檔案。");
+		if (ImGui.Button("立即儲存報告")) saveReportNow();
 		ImGui.SameLine();
-		if (ImGui.Button("Open report folder"))
-		{
-			openReportFolder();
-		}
+		if (ImGui.Button("開啟報告資料夾")) openReportFolder();
+		ImGui.Unindent();
 	}
 }

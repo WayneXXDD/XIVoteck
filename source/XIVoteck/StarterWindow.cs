@@ -33,7 +33,7 @@ public sealed class StarterWindow : Window
 	public DateTime DialogOpenedAt { get; set; } = DateTime.MinValue;
 
 	public StarterWindow(IGameGui gameGui, Configuration config, Action saveConfig)
-		: base("Vote starter###XIVoteckStarter", ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoFocusOnAppearing)
+		: base("投票發起者###XIVoteckStarter", ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoFocusOnAppearing)
 	{
 		this.gameGui = gameGui;
 		this.config = config;
@@ -104,7 +104,7 @@ public sealed class StarterWindow : Window
 			text.AppendFormatted(last.Time, "HH:mm:ss");
 			text.AppendLiteral(" (");
 			text.AppendFormatted((int)(DateTime.Now - last.Time).TotalSeconds);
-			text.AppendLiteral("s ago)");
+			text.AppendLiteral(" 秒前)");
 			ImGui.TextDisabled(text);
 		}
 	}
