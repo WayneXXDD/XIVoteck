@@ -8,7 +8,6 @@ SHA256：0064BFA340E80602A99B1B460E6E2789F5112514E8EBD8D96A1698765D78EDAA
 工具：ILSpyCmd / ICSharpCode.Decompiler 11.2.0.10050。
 已還原 9 個頂層類別／record、組件資訊、C# 專案與 IL。
 主要名稱保留，未見妨礙閱讀的混淆。這是從編譯產物重建的程式碼，不是原始 Git checkout：註解、原始排版與部分區域變數名無法保證還原。
-組件內嵌 RepositoryUrl：https://github.com/kuchris/XIVoteck.git
 組件內嵌 informational version 尾碼：c34a3229d0fdafd7041c057e6bd6b99b006533b9。
 以上是 DLL 中的中繼資料，尚未核對該遠端專案或提交。
 
@@ -93,6 +92,6 @@ build.log 保留實際輸出；XIVoteck.il 保留原始 DLL 的 IL 反組譯。
 
 八、待上傳 GitHub 的內容
 原始 DLL 與原始 manifest、還原的 C# 專案、圖示、這份架構說明，以及原始 DLL 的安裝 zip。
-原作者名稱依 manifest 保留 kuchris。輸入沒有授權條款檔，不另行捏造 MIT/BSD 等授權。
+輸入沒有授權條款檔，不另行捏造 MIT/BSD 等授權。
 使用者指定的新庫：https://github.com/WayneXXDD/XIVoteck
 預定下載入口：https://github.com/WayneXXDD/XIVoteck/releases/latest
